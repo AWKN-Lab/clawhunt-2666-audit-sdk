@@ -1,0 +1,5 @@
+tables: ['audit_log', 'audit_outbox']
+audit_log columns: ['action', 'actor', 'after_digest', 'before_digest', 'created_at', 'created_by', 'deleted_at', 'id', 'ip_digest', 'object_id', 'object_type', 'occurred_at', 'org_id', 'request_id', 'sensitive_changed', 'site_id', 'summary', 'updated_at']
+audit_outbox columns: ['action', 'actor', 'after_digest', 'attempts', 'before_digest', 'created_at', 'created_by', 'deleted_at', 'id', 'ip_digest', 'object_id', 'object_type', 'occurred_at', 'org_id', 'request_id', 'sensitive_changed', 'site_id', 'status', 'summary', 'updated_at']
+outbox rows after probe record: 1
+SCHEMA CHECK: PASS

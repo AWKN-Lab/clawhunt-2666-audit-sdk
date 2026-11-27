@@ -1,0 +1,116 @@
+hashing.py sha256 before: 54521042ec596040210dd3da216d8ca4ee05879991a80a0fa28a5e7491de6916
+=== PHASE A: 原代码全量 pytest ===
+..............                                                           [100%]
+14 passed in 0.28s
+PHASE A exit=0
+=== PHASE B1: 变异 IP 摘要为明文，跑 test_ac2_ip_digest.py ===
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+_______________________ test_ip_digest_is_salted_sha256 ________________________
+
+session = <sqlalchemy.orm.session.Session object at 0x70886b6c5070>
+audit_ctx = None
+
+    def test_ip_digest_is_salted_sha256(session, audit_ctx):
+        """ip_digest 等于 HMAC-SHA-256(测试盐, 203.0.113.42)。"""
+        record(session, "member.update", "member_space", OBJECT_ID, "虚构会员空间变更")
+        session.commit()
+        row = session.query(AuditOutbox).one()
+        expected = hmac.new(
+            TEST_SALT.encode("utf-8"), CLIENT_IP.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+>       assert row.ip_digest == expected
+E       AssertionError: assert '203.0.113.42' == 'b8fac2fb3bbd...b54493d300418'
+E         
+E         - b8fac2fb3bbd2790391ad909ae184213fb51100de270933ae61b54493d300418
+E         + 203.0.113.42
+
+tests/test_ac2_ip_digest.py:26: AssertionError
+________________________ test_no_plaintext_ip_in_tables ________________________
+
+session = <sqlalchemy.orm.session.Session object at 0x70886b6c5040>
+audit_ctx = None
+
+    def test_no_plaintext_ip_in_tables(session, audit_ctx):
+        """outbox 与 audit_log 全部列值里都没有明文 IP；且表上根本没有 IP 列。"""
+        assert "client_ip" not in AuditLog.__table__.columns
+        assert "ip" not in AuditLog.__table__.columns
+        assert "client_ip" not in AuditOutbox.__table__.columns
+        assert "ip" not in AuditOutbox.__table__.columns
+        record(session, "member.update", "member_space", OBJECT_ID, "虚构会员空间变更")
+        session.commit()
+        # 先扫 outbox（行还在），再搬运后扫 audit_log。
+        for value in table_text_values(session, AuditOutbox):
+>           assert CLIENT_IP not in value
+E           AssertionError: assert '203.0.113.42' not in '203.0.113.42'
+E             
+E             '203.0.113.42' is contained here:
+E               203.0.113.42
+
+tests/test_ac2_ip_digest.py:40: AssertionError
+______________ test_digest_changes_with_salt_and_is_deterministic ______________
+
+    def test_digest_changes_with_salt_and_is_deterministic():
+        """同盐同 IP 摘要稳定；换盐摘要变；摘要不是明文 IP 本身。"""
+        first = salted_ip_digest(CLIENT_IP, salt=TEST_SALT)
+        assert first == salted_ip_digest(CLIENT_IP, salt=TEST_SALT)
+>       assert first != salted_ip_digest(CLIENT_IP, salt="another-test-salt")
+E       AssertionError: assert '203.0.113.42' != '203.0.113.42'
+E        +  where '203.0.113.42' = salted_ip_digest('203.0.113.42', salt='another-test-salt')
+
+tests/test_ac2_ip_digest.py:54: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_ac2_ip_digest.py::test_ip_digest_is_salted_sha256 - Asserti...
+FAILED tests/test_ac2_ip_digest.py::test_no_plaintext_ip_in_tables - Assertio...
+FAILED tests/test_ac2_ip_digest.py::test_digest_changes_with_salt_and_is_deterministic
+3 failed in 0.16s
+PHASE B1 exit=1
+=== PHASE B2: 变异白名单失效，跑 test_ac3_whitelist.py ===
+F.F.                                                                     [100%]
+=================================== FAILURES ===================================
+_____________ test_non_whitelisted_change_leaves_digest_unchanged ______________
+
+    def test_non_whitelisted_change_leaves_digest_unchanged():
+        """只改白名单外字段（昵称、内部备注），before/after 摘要不变。"""
+>       assert side_digest(BEFORE) == side_digest(AFTER_NON_WHITELIST_ONLY)
+E       AssertionError: assert '25ff1a8d7932...9d0f874e118b4' == 'c8f9415f9343...d3e38baa9b35c'
+E         
+E         - c8f9415f9343f86cd5c3df78d099d569c50d6df0f7c4cbe0d41d3e38baa9b35c
+E         + 25ff1a8d7932428eb5c45a709b893b63def1cb0eaa0b588b9ef9d0f874e118b4
+
+tests/test_ac3_whitelist.py:41: AssertionError
+___________________ test_non_whitelisted_value_never_stored ____________________
+
+session = <sqlalchemy.orm.session.Session object at 0x7adcfd9f0ec0>
+audit_ctx = None
+
+    def test_non_whitelisted_value_never_stored(session, audit_ctx):
+        """白名单外的值在落库行里扫不到；存的摘要等于只含白名单字段的摘要。"""
+        record(
+            session, "member.update", "member_space", OBJECT_ID, "虚构会员空间变更",
+            before=BEFORE, after=AFTER_NON_WHITELIST_ONLY,
+        )
+        session.commit()
+        flush_outbox(session)
+        row = session.query(AuditLog).one()
+        assert row.before_digest == side_digest(BEFORE)
+        assert row.after_digest == side_digest(AFTER_NON_WHITELIST_ONLY)
+>       assert row.before_digest == row.after_digest
+E       AssertionError: assert '25ff1a8d7932...9d0f874e118b4' == 'c8f9415f9343...d3e38baa9b35c'
+E         
+E         - c8f9415f9343f86cd5c3df78d099d569c50d6df0f7c4cbe0d41d3e38baa9b35c
+E         + 25ff1a8d7932428eb5c45a709b893b63def1cb0eaa0b588b9ef9d0f874e118b4
+
+tests/test_ac3_whitelist.py:60: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_ac3_whitelist.py::test_non_whitelisted_change_leaves_digest_unchanged
+FAILED tests/test_ac3_whitelist.py::test_non_whitelisted_value_never_stored
+2 failed, 2 passed in 0.14s
+PHASE B2 exit=1
+hashing.py sha256 after: 54521042ec596040210dd3da216d8ca4ee05879991a80a0fa28a5e7491de6916
+hashing.py unchanged: True
+=== PHASE C: 恢复原代码，全量 pytest ===
+..............                                                           [100%]
+14 passed in 0.24s
+PHASE C exit=0
+MUTATION CHECK: PASS
